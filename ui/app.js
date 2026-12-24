@@ -307,16 +307,18 @@ function basics() {
   ];
 }
 const picked = {};
+/** The first picture is darkened, so that the names stay readable. */
+const usePicture = (b, image) => Object.assign(b, { kind: "image", image, dim: b.image || b.dim ? b.dim : 35 });
 const wallCache = new Map();
 function wall(path, img) {
   if (wallCache.has(path)) { img.src = wallCache.get(path); return; }
   queue = queue.then(async () => { if (!img.isConnected) return; try { const s = URL.createObjectURL(await (await ask("thumb", { path, w: "160" })).blob()); wallCache.set(path, s); img.src = s; } catch (e) { img.remove(); } });
 }
 async function useWall(w) {
-  try { const r = await json("keep", { path: w }); picked[w] = r.path; change(s => { Object.assign(s.look.design.background, { kind: "image", image: r.path }); }); } catch (e) { notes([], e.message); }
+  try { const r = await json("keep", { path: w }); picked[w] = r.path; change(s => { usePicture(s.look.design.background, r.path); }); } catch (e) { notes([], e.message); }
 }
 async function pickImage() {
-  try { const r = await json("pick", { kind: "image" }); if (r) change(s => { Object.assign(s.look.design.background, { kind: "image", image: r.path }); }); } catch (e) { notes([], e.message); }
+  try { const r = await json("pick", { kind: "image" }); if (r) change(s => { usePicture(s.look.design.background, r.path); }); } catch (e) { notes([], e.message); }
 }
 async function pickTheme() {
   try { const r = await json("pick", { kind: "theme" }); if (r) { I.themes = r.themes; thumbs.clear(); change(s => { s.look = { kind: "theme", path: r.path }; }); } } catch (e) { notes([], e.message); }
@@ -351,7 +353,7 @@ const PANELS = {
         ink("Highlight", () => D().accent, (s, v) => { s.look.design.accent = v; }), toggle("Icons", d.icons, (s, v) => { s.look.design.icons = v; })),
       group("Menu", spot("Middle", "menu", "x", 0, 100), spot("Top", "menu", "y", 0, 90), spot("Width", "menu", "w", 12, 100), ink("Panel", () => D().panel, (s, v) => { s.look.design.panel = v; }), num("Panel strength", "panel_solid", 0, 100, "%"), num("Margin", "pad", 0, 60)),
       group("Title", text(d.title, (s, v) => { s.look.design.title = v; }, { placeholder: "No title", maxLength: 80 }), num("Size", "title_size", 16, 160), spot("Middle", "title_at", "x", 0, 100), spot("Top", "title_at", "y", 0, 95)),
-      group("Countdown", seg(d.timer, [["bar", "Bar"], ["circle", "Circle"], ["text", "Text"], ["none", "None"]], (s, v) => { s.look.design.timer = v; }),
+      group("Countdown", seg(d.timer, [["bar", "Bar"], ["circle", "Circle"], ["text", "Text"], ["none", "None"]], (s, v) => { s.look.design.timer = v; if (v === "circle") s.look.design.timer_at.y = Math.min(s.look.design.timer_at.y, 82); }),
         d.timer === "text" ? [text(d.timer_text, (s, v) => { s.look.design.timer_text = v; }), h("p.dim.small", {}, "%d becomes the seconds that are left." + (I.secure ? " With Secure Boot it appears in GRUB's own small font." : ""))] : null,
         d.timer !== "none" ? [spot("Middle", "timer_at", "x", 0, 100), spot("Top", "timer_at", "y", 0, 97), d.timer === "bar" ? spot("Width", "timer_at", "w", 5, 100) : null] : null),
       group("Other", toggle("Help line at the bottom", d.hint, (s, v) => { s.look.design.hint = v; }),

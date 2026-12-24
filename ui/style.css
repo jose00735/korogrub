@@ -136,3 +136,4 @@ code { font:13px "Noto Sans Mono",monospace; background:#121418; border-radius:5
 .row > .sign { flex:none; margin-left:-34px; margin-right:12px }
 .look .pic .sign { position:static; width:20px; height:20px }
 .row.long > label { width:auto }
+.pop > * { flex:none }

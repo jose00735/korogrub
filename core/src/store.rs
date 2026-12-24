@@ -159,7 +159,7 @@ impl System {
         let Some(b) = self.backups().into_iter().find(|b| b.id == id) else { return fail("that backup does not exist") };
         let text = context(fs::read_to_string(self.at(BACKUPS).join(&b.id).join("grub.cfg")), "backup")?;
         self.check(&text)?;
-        self.backup("before going back")?;
+        self.backup("going back")?;
         self.put_back(&b.id)
     }
 
@@ -270,7 +270,7 @@ impl System {
         }
         let mut state: State = serde_json::from_str(&self.text(STATE)).map_err(|_| Error::other("Korogrub has not arranged this menu yet"))?;
         let classes = self.text(CFG).contains("--class korogrub-");
-        self.backup("before running grub-mkconfig")?;
+        self.backup("running grub-mkconfig")?;
         self.make(&mut state, classes)
     }
 
