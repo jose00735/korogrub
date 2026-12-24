@@ -7,6 +7,8 @@ use serde_json::Value;
 pub const BEGIN: &str = "# --- korogrub begin";
 pub const END: &str = "# --- korogrub end";
 const SAVE: &str = "\n  savedefault # korogrub\n";
+/// What GRUB remembers between starts: the number of the look it showed.
+const TURN: &str = "korogrub_look";
 const CLASS: &str = " --class korogrub-";
 /// Entries made in Korogrub have this at the start of their id.
 pub const OWN: &str = "korogrub-";
@@ -22,6 +24,8 @@ pub enum Look {
     Theme { path: String },
     /// Made in Korogrub: see `design`.
     Design { design: Value },
+    /// Another one at every start, in this order.
+    Rotate { looks: Vec<Look> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -55,6 +59,9 @@ pub struct State {
     /// The same for /etc/default/grub.
     #[serde(default)]
     pub defaults: Option<String>,
+    /// For files made by grub-mkconfig: the installed themes of a rotation, to write it again after a new kernel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rotation: Vec<ThemePath>,
 }
 
 /// Forgets names the user did not change, so that a new kernel or system can bring its own.
@@ -163,19 +170,52 @@ fn follows(text: &str, world: &World, menu: &Menu) -> bool {
     if seen.len() == 2 { seen[0] != seen[1] } else { text.contains("${saved_entry}") }
 }
 
+/// The themes of the coming starts, until they repeat. Found by starting again and again with what the menu remembers.
+pub fn turns(text: &str, world: &World) -> Vec<String> {
+    let (mut env, mut seen, mut themes) = (world.env.clone(), Vec::new(), Vec::new());
+    while themes.len() < 32 && !seen.contains(&env) {
+        let Ok(m) = script::run(text, &World { env: env.clone(), efi: world.efi, locate: world.locate }) else { break };
+        themes.push(m.var("theme").to_string());
+        seen.push(env.clone());
+        env.extend(m.saved);
+    }
+    // The shortest part that repeats: the first start may not be in the circle yet.
+    let part = (1..themes.len()).find(|k| (0..themes.len()).all(|n| themes[n] == themes[n % k]));
+    themes.truncate(part.unwrap_or(themes.len()));
+    themes
+}
+/// What the menu remembers after some more starts.
+pub fn later(text: &str, world: &World, starts: usize) -> std::collections::HashMap<String, String> {
+    let mut env = world.env.clone();
+    for _ in 0..starts {
+        let Ok(m) = script::run(text, &World { env: env.clone(), efi: world.efi, locate: world.locate }) else { break };
+        env.extend(m.saved);
+    }
+    env
+}
+fn look_of(theme: &str, world: &World) -> Option<Look> {
+    let dir = (world.locate)(theme)?.parent()?.to_path_buf();
+    let design = std::fs::read(dir.join("design.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    Some(design.map_or_else(|| Look::Theme { path: dir.display().to_string() }, |design| Look::Design { design }))
+}
+
 /// What the file does now, as settings.
 pub fn read(text: &str, world: &World, generated: bool) -> Result<State, script::Error> {
     let menu = script::run(text, world)?;
     let base = script::run(&strip(text), world)?;
     let theme = menu.var("theme");
-    let look = if theme.is_empty() {
+    let own = text.find(BEGIN).is_some_and(|b| text[b..].contains(TURN));
+    let look = if own {
+        let mut env = world.env.clone();
+        env.remove(TURN);
+        let first = World { env, efi: world.efi, locate: world.locate };
+        Look::Rotate { looks: turns(text, &first).iter().filter_map(|t| look_of(t, world)).collect() }
+    } else if theme.is_empty() {
         Look::Plain { normal: menu.var("menu_color_normal").into(), highlight: menu.var("menu_color_highlight").into() }
     } else {
-        let dir = (world.locate)(theme).and_then(|p| p.parent().map(|p| p.to_path_buf()));
-        let design = dir.as_ref().and_then(|d| std::fs::read(d.join("design.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok());
-        match (design, dir) {
-            (Some(design), _) => Look::Design { design },
-            (None, Some(dir)) if generated || base.var("theme") != theme => Look::Theme { path: dir.display().to_string() },
+        match look_of(theme, world) {
+            Some(l @ Look::Design { .. }) => l,
+            Some(l) if generated || base.var("theme") != theme => l,
             _ => Look::Original,
         }
     };
@@ -194,11 +234,12 @@ pub fn read(text: &str, world: &World, generated: bool) -> Result<State, script:
         entries: edits(&menu.entries, text),
         cfg: None,
         defaults: None,
+        rotation: Vec::new(),
     })
 }
 
 /// The theme that goes with a state, as GRUB finds it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ThemePath {
     pub file: String,
     pub fonts: Vec<String>,
@@ -285,6 +326,8 @@ pub struct How {
     /// Entries must remember themselves.
     pub save: bool,
     pub theme: Option<ThemePath>,
+    /// More than one: they take turns.
+    pub rotation: Vec<ThemePath>,
 }
 
 /// The new grub.cfg.
@@ -435,6 +478,29 @@ pub fn build(text: &str, state: &State, mut how: How, world: &World) -> Result<S
             block += "terminal_output console\nterminal_output gfxterm\n";
         }
     }
+    if !how.rotation.is_empty() {
+        block += &format!("# A different look at every start\nload_env {TURN}\n");
+        let last = how.rotation.len();
+        // The one after the last is the first again, and so is anything unknown.
+        for n in (2..=last).chain([1]) {
+            block += &match (n, last) {
+                (1, 1) => String::new(),
+                (1, _) => "else\n".to_string(),
+                (2, _) => format!("if [ \"${{{TURN}}}\" = \"1\" ]; then\n"),
+                _ => format!("elif [ \"${{{TURN}}}\" = \"{}\" ]; then\n", n - 1),
+            };
+            let t = &how.rotation[n - 1];
+            block += &format!("  set {TURN}={n}\n");
+            for f in &t.fonts {
+                block += &format!("  loadfont {}\n", script::quote(f));
+            }
+            block += &format!("  set theme={}\n", script::quote(&t.file));
+        }
+        if last > 1 {
+            block += "fi\n";
+        }
+        block += &format!("export theme\nsave_env {TURN}\n");
+    }
     if how.generated && !how.settings {
         block += "# The entries above were arranged by Korogrub.\n";
     }
@@ -497,7 +563,7 @@ mod tests {
         World { env: env.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<HashMap<_, _>>(), efi: true, locate: &locate }
     }
     fn how(settings: bool, generated: bool) -> How {
-        How { settings, generated, classes: false, save: false, theme: None }
+        How { settings, generated, classes: false, save: false, theme: None, rotation: Vec::new() }
     }
     fn titles(t: &str) -> Vec<String> {
         script::run(t, &world(&[])).unwrap().entries.iter().filter(|e| !e.hidden).map(|e| e.title.clone()).collect()
@@ -597,5 +663,30 @@ mod tests {
     fn explains_broken_files() {
         assert_eq!(script::run("set a=1\nif true; then\n", &world(&[])).unwrap_err().line, 3);
         assert!(script::run("}\n", &world(&[])).is_err());
+    }
+
+    #[test]
+    fn says_that_the_look_changes() {
+        // The owner's own rotation: rain, corridor, trace.
+        let w = world(&[("last_theme", "rain")]);
+        let names: Vec<String> = turns(HAND, &w).iter().map(|t| t.split('/').rev().nth(1).unwrap().to_string()).collect();
+        assert_eq!(names, ["matrix-corridor", "matrix-trace", "matrix-rain"]);
+        assert_eq!(later(HAND, &w, 2)["last_theme"], "trace");
+    }
+    #[test]
+    fn takes_turns() {
+        for (text, generated) in [(HAND, false), (MADE, true)] {
+            let w = world(&[]);
+            let state = read(text, &w, generated).unwrap();
+            let rotation: Vec<ThemePath> = ["a", "b", "c"].iter().map(|n| ThemePath { file: format!("/boot/grub/themes/{n}/theme.txt"), fonts: vec![] }).collect();
+            let how = How { settings: !generated, generated, classes: false, save: false, theme: None, rotation: rotation.clone() };
+            let new = build(text, &state, how, &w).unwrap();
+            assert_eq!(turns(&new, &w), rotation.iter().map(|t| t.file.clone()).collect::<Vec<_>>());
+            // After the last one the first follows, and a number that no longer exists starts again.
+            for (was, now) in [("3", "a"), ("9", "a"), ("1", "b"), ("2", "c")] {
+                assert_eq!(turns(&new, &world(&[("korogrub_look", was)]))[0], format!("/boot/grub/themes/{now}/theme.txt"));
+            }
+            assert_eq!(strip(&new).trim_end(), text.trim_end());
+        }
     }
 }

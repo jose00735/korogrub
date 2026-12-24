@@ -26,6 +26,9 @@ pub struct Request {
     pub state: Option<State>,
     pub classes: bool,
     pub theme: Option<Theme>,
+    /// The other themes of a rotation.
+    #[serde(default)]
+    pub more: Vec<Theme>,
     pub note: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,10 +109,13 @@ impl System {
         let dir = self.at(BACKUPS);
         fs::create_dir_all(&dir)?;
         let f = fs::File::create(dir.join(".lock"))?;
-        match f.try_lock() {
-            Ok(()) => Ok(f),
-            Err(_) => fail("Korogrub is already changing something"),
+        for _ in 0..20 {
+            if f.try_lock().is_ok() {
+                return Ok(f);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        fail("Korogrub is already changing something")
     }
     fn world<T>(&self, run: impl FnOnce(&World) -> T) -> T {
         let env = script::read_env(&self.text(ENV));
@@ -219,11 +225,17 @@ impl System {
         }
         let id = self.backup(&r.note)?;
         let mut run = || -> Result<()> {
-            if let Some(t) = &r.theme {
+            for t in r.theme.iter().chain(&r.more) {
                 self.install(t, data)?;
             }
             if let Some(d) = &r.defaults {
                 self.write(DEFAULTS, d.as_bytes())?;
+            }
+            let turns = r.cfg.as_ref().is_some_and(|c| c.contains("korogrub_look")) || r.state.as_ref().is_some_and(|s| !s.rotation.is_empty());
+            if turns && !self.at(ENV).exists() {
+                // GRUB can change this file but not make it: a title, and signs up to exactly 1024.
+                let title = "# GRUB Environment Block\n";
+                self.write(ENV, format!("{title}{}", "#".repeat(1024 - title.len())).as_bytes())?;
             }
             match (&r.cfg, &r.state) {
                 (Some(cfg), _) => self.write(CFG, cfg.as_bytes()),
@@ -253,7 +265,7 @@ impl System {
         if !out.status.success() {
             return fail(format!("grub-mkconfig failed, so nothing was changed.\n{}", String::from_utf8_lossy(&out.stderr).trim()));
         }
-        let how = How { settings: false, generated: true, classes, save: false, theme: None };
+        let how = How { settings: false, generated: true, classes, save: false, theme: None, rotation: state.rotation.clone() };
         let text = self.world(|w| {
             let text = text?;
             menu::forget_same(&mut state.entries, &script::run(&text, w).map_err(Error::other)?.entries);
@@ -324,7 +336,7 @@ mod tests {
         (System { root: root.clone(), mkconfig: mk }, Temp(root))
     }
     fn request(s: &System) -> Request {
-        Request { seen: (mark(&s.text(CFG)), mark(&s.text(DEFAULTS))), cfg: None, defaults: None, state: None, classes: false, theme: None, note: "test".into() }
+        Request { seen: (mark(&s.text(CFG)), mark(&s.text(DEFAULTS))), cfg: None, defaults: None, state: None, classes: false, theme: None, more: vec![], note: "test".into() }
     }
     const HAND: &str = include_str!("../tests/data/handwritten.cfg");
     const MADE: &str = include_str!("../tests/data/generated.cfg");

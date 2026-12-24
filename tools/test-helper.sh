@@ -45,3 +45,10 @@ $H restore "$first" || die restore
 [ "$(sum)" = "$before" ] || die 'restore is not the same'
 [ ! -e /etc/korogrub/entries.json ] || die 'entries.json is left'
 echo 'restore gives the original bytes: ok'
+$R '{"look":{"kind":"rotate","looks":[{"kind":"design","design":{}},{"kind":"design","design":{"title":"Two"}},{"kind":"theme","path":"/usr/share/grub/themes/starfield"}]}}' >"$T/r"
+$H apply <"$T/r" || die 'apply a rotation'
+[ "$(grep -c '^  set theme=.*korogrub-' /boot/grub/grub.cfg)" = 3 ] || die 'three looks'
+[ "$(ls -d /boot/grub/themes/korogrub-* | wc -l)" -ge 3 ] || die 'three themes'
+grub-mkconfig -o /boot/grub/grub.cfg 2>/dev/null; $H refresh || die 'refresh a rotation'
+[ "$(grep -c '^  set theme=.*korogrub-' /boot/grub/grub.cfg)" = 3 ] || die 'three looks after refresh'
+echo 'looks that take turns: ok'

@@ -170,7 +170,7 @@ fn answer(shared: &Shared, path: &str, query: &HashMap<String, String>) -> Answe
             let mut list = Vec::new();
             if r.generated {
                 let d = host.text(DEFAULTS).unwrap_or_default();
-                list.push(json!({ "path": DEFAULTS, "old": d, "new": host.new_defaults(&a.state, r.install.as_ref().map(|i| i.0.as_str())) }));
+                list.push(json!({ "path": DEFAULTS, "old": d, "new": host.new_defaults(&a.state, r.install.first().map(|i| i.0.as_str())) }));
             } else {
                 list.push(json!({ "path": CFG, "old": old, "new": r.cfg }));
             }
