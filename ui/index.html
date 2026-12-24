@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="style.css">
 <header>
   <h1>Korogrub</h1>
+  <div class="seg" id="section"><button data-section="menu">Boot menu</button><button data-section="start">Start-up</button></div>
   <div class="seg" id="mode"><button data-mode="easy">Easy</button><button data-mode="advanced">Advanced</button></div>
   <span class="grow"></span>
   <button id="undo" class="quiet">Undo</button>
@@ -15,6 +16,8 @@
 <main>
   <section id="left">
     <div id="room"><div id="stage" tabindex="0"><img id="screen" alt=""><div id="hands"></div><div id="badge" hidden></div></div></div>
+    <div id="turns" hidden></div>
+    <div id="reel" hidden></div>
     <div id="bar"><button id="play" class="quiet">Play countdown</button><span id="hint" class="grow"></span><span id="size"></span></div>
     <div id="notes"></div>
   </section>
@@ -22,5 +25,6 @@
 </main>
 <div id="veil" hidden><div id="box"></div></div>
 <script src="presets.js"></script>
+<script src="start.js"></script>
 <script src="app.js"></script>
 </html>

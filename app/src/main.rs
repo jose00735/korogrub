@@ -1,5 +1,7 @@
 //! Korogrub's window: Servo draws the interface, `api` answers its requests.
 mod api;
+mod film;
+mod start;
 
 use euclid::Scale;
 use servo::{
@@ -24,6 +26,10 @@ pub const HOME: &str = "http://korogrub.invalid/";
 pub enum Event {
     Wake,
     Reply(u64, api::Reply),
+    /// There is a new picture of the film.
+    Frame,
+    /// The whole screen, or a window again.
+    Whole(bool),
     /// For tests: runs a line in the interface.
     Script(String),
 }
@@ -34,6 +40,7 @@ struct State {
     context: Rc<WindowRenderingContext>,
     webview: RefCell<Option<WebView>>,
     api: api::Api,
+    canvas: RefCell<Option<film::Canvas>>,
     mouse: Cell<DevicePoint>,
     keys: Cell<Modifiers>,
 }
@@ -66,6 +73,22 @@ impl WebViewDelegate for State {
     }
 }
 
+impl State {
+    fn draw_film(&self) {
+        let Some((frame, place)) = self.api.film().picture() else { return };
+        self.context.prepare_for_rendering();
+        let gl = self.context.glow_gl_api();
+        let mut canvas = self.canvas.borrow_mut();
+        if canvas.is_none() {
+            *canvas = film::Canvas::new(&gl).inspect_err(|e| eprintln!("korogrub: {e}")).ok();
+        }
+        if let Some(c) = &mut *canvas {
+            let size = self.window.inner_size();
+            c.draw(&gl, &frame, place, (size.width as i32, size.height as i32));
+        }
+    }
+}
+
 struct App {
     proxy: EventLoopProxy<Event>,
     state: Option<Rc<State>>,
@@ -86,6 +109,9 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, _: &ActiveEventLoop, event: Event) {
         let Some(s) = &self.state else { return };
         match event {
+            // The page itself has nothing to do for it.
+            Event::Frame => return s.window.request_redraw(),
+            Event::Whole(on) => s.window.set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None))),
             Event::Wake => {}
             Event::Reply(id, reply) => s.api.finish(id, reply),
             Event::Script(js) => if let Some(v) = &*s.webview.borrow() {
@@ -105,6 +131,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::RedrawRequested => {
                 let _ = s.context.make_current();
                 view.paint();
+                s.draw_film();
                 s.context.present();
             }
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => view.resize(size),
@@ -157,7 +184,7 @@ impl App {
         let servo = ServoBuilder::default().event_loop_waker(Box::new(Waker(self.proxy.clone()))).build();
         let scale = window.scale_factor() as f32;
         let api = api::Api::new(self.proxy.clone());
-        let s = Rc::new(State { window, servo, context: Rc::new(context), webview: RefCell::default(), api, mouse: Cell::default(), keys: Cell::new(Modifiers::empty()) });
+        let s = Rc::new(State { window, servo, context: Rc::new(context), webview: RefCell::default(), api, canvas: RefCell::default(), mouse: Cell::default(), keys: Cell::new(Modifiers::empty()) });
         let view = WebViewBuilder::new(&s.servo, s.context.clone()).url(HOME.parse()?).hidpi_scale_factor(Scale::new(scale)).delegate(s.clone()).build();
         view.set_focused(true);
         view.show();

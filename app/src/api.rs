@@ -1,4 +1,5 @@
 //! Answers the interface. Every request says everything in its address, because Servo does not pass on a body.
+use crate::film::Film;
 use crate::{Event, HOME};
 use http::{HeaderMap, HeaderValue, StatusCode, header::CONTENT_TYPE};
 use korogrub_core::design::{self, Design, ICONS};
@@ -6,7 +7,7 @@ use korogrub_core::files::{CFG, DEFAULTS};
 use korogrub_core::menu::{Look, State};
 use korogrub_core::paint::Image;
 use korogrub_core::store::{Copy, Request, System};
-use korogrub_core::system::Host;
+use korogrub_core::system::{Host, Which};
 use korogrub_core::vm::{self, Machine};
 use korogrub_core::{defaults, files};
 use serde::Deserialize;
@@ -26,7 +27,7 @@ pub struct Reply {
     more: Option<String>,
     body: Vec<u8>,
 }
-fn ok(kind: &'static str, body: impl Into<Vec<u8>>) -> Reply {
+pub fn ok(kind: &'static str, body: impl Into<Vec<u8>>) -> Reply {
     Reply { status: StatusCode::OK, kind, more: None, body: body.into() }
 }
 fn error(status: StatusCode, text: impl ToString) -> Reply {
@@ -44,9 +45,11 @@ fn send(load: WebResourceLoad, reply: Reply) {
     i.finish();
 }
 
-struct Shared {
-    host: RwLock<Host>,
-    machine: Mutex<Option<Arc<Machine>>>,
+pub struct Shared {
+    pub host: RwLock<Host>,
+    pub machine: Mutex<Option<Arc<Machine>>>,
+    pub film: Film,
+    pub proxy: EventLoopProxy<Event>,
 }
 pub struct Api {
     shared: Arc<Shared>,
@@ -59,9 +62,13 @@ impl Api {
     pub fn new(proxy: EventLoopProxy<Event>) -> Api {
         // Another folder instead of the system, for tests: nothing there needs a password.
         let root = std::env::var_os("KOROGRUB_ROOT").map_or("/".into(), PathBuf::from);
-        Api { shared: Arc::new(Shared { host: RwLock::new(Host::new(root)), machine: Mutex::default() }), proxy, waiting: RefCell::default(), next: Cell::default() }
+        Api { shared: Arc::new(Shared { host: RwLock::new(Host::new(root)), machine: Mutex::default(), film: Film::new(proxy.clone()), proxy: proxy.clone() }), proxy, waiting: RefCell::default(), next: Cell::default() }
+    }
+    pub fn film(&self) -> &Film {
+        &self.shared.film
     }
     pub fn leave(&self) {
+        self.shared.film.pause();
         self.shared.machine.lock().unwrap().take();
     }
     pub fn handle(&self, load: WebResourceLoad) {
@@ -78,6 +85,7 @@ impl Api {
             "" => Some(("text/html; charset=utf-8", include_bytes!("../../ui/index.html"))),
             "style.css" => Some(("text/css; charset=utf-8", include_bytes!("../../ui/style.css"))),
             "app.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../../ui/app.js"))),
+            "start.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../../ui/start.js"))),
             "presets.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../../ui/presets.js"))),
             "fonts/regular.ttf" => Some(("font/ttf", include_bytes!("../../ui/fonts/selawik-regular.ttf"))),
             "fonts/semibold.ttf" => Some(("font/ttf", include_bytes!("../../ui/fonts/selawik-semibold.ttf"))),
@@ -104,8 +112,8 @@ impl Api {
     }
 }
 
-type Answer = Result<Reply, String>;
-fn give(v: Value) -> Answer {
+pub type Answer = Result<Reply, String>;
+pub fn give(v: Value) -> Answer {
     Ok(ok("application/json", v.to_string()))
 }
 
@@ -118,6 +126,9 @@ struct Ask {
     left: Option<i32>,
     #[serde(default)]
     inside: Option<usize>,
+    /// Which of the looks that take turns.
+    #[serde(default)]
+    turn: usize,
     #[serde(default)]
     w: usize,
     /// Draw at this size instead, for small pictures and while something is being dragged.
@@ -134,6 +145,9 @@ struct Ask {
 fn answer(shared: &Shared, path: &str, query: &HashMap<String, String>) -> Answer {
     let q = |n: &str| query.get(n).map_or("", |s| s.as_str());
     let ask = || serde_json::from_str::<Ask>(q("q")).map_err(|e| format!("bad request: {e}"));
+    if path.starts_with("start/") || path.starts_with("film/") {
+        return crate::start::answer(shared, path, query);
+    }
     match path {
         "info" => {
             shared.host.read().unwrap().forget();
@@ -156,7 +170,7 @@ fn answer(shared: &Shared, path: &str, query: &HashMap<String, String>) -> Answe
             if let Some(size) = a.size {
                 state.gfxmode = size;
             }
-            let r = host.make(&state)?;
+            let r = host.make_for(&state, Which::Shown(a.turn))?;
             let (image, places, selected) = host.preview(&r, a.selected, a.left, a.inside);
             let small = image.shrink(a.w);
             let more = json!({ "w": image.w, "h": image.h, "places": places, "selected": selected, "notes": r.notes, "design": matches!(state.look, Look::Design { .. }) });
@@ -165,7 +179,7 @@ fn answer(shared: &Shared, path: &str, query: &HashMap<String, String>) -> Answe
         "files" => {
             let a = ask()?;
             let host = shared.host.read().unwrap();
-            let r = host.make(&a.state)?;
+            let r = host.make_for(&a.state, Which::All)?;
             let old = host.text(CFG).unwrap_or_default();
             let mut list = Vec::new();
             if r.generated {
@@ -218,7 +232,7 @@ fn answer(shared: &Shared, path: &str, query: &HashMap<String, String>) -> Answe
             let a = ask()?;
             shared.machine.lock().unwrap().take();
             let host = shared.host.read().unwrap();
-            let m = Machine::start(&host, &host.make(&a.state)?)?;
+            let m = Machine::start(&host, &host.make_for(&a.state, Which::Shown(a.turn))?)?;
             *shared.machine.lock().unwrap() = Some(Arc::new(m));
             give(json!({}))
         }
@@ -258,8 +272,9 @@ fn info(shared: &Shared) -> Answer {
     })?;
     let system = System { root: host.root.clone(), mkconfig: PathBuf::new() };
     let d = host.text(DEFAULTS).unwrap_or_default();
+    let state = host.state(None)?;
     give(json!({
-        "state": host.state(None)?, "generated": files::is_generated(&cfg), "cfg": cfg, "secure": host.secure, "efi": host.efi,
+        "turns": host.turns(&state)?, "next": host.next_turn(), "state": state, "generated": files::is_generated(&cfg), "cfg": cfg, "secure": host.secure, "efi": host.efi,
         "screen": format!("{}x{}", host.screen.0, host.screen.1), "modes": host.modes, "version": host.version,
         "themes": host.themes(), "fonts": design::font_names(), "icons": ICONS.iter().map(|i| i.0).collect::<Vec<_>>(),
         "design": Design::default(), "wallpapers": wallpapers(), "backups": system.backups(), "lost": host.lost(),
@@ -295,7 +310,7 @@ fn direct(shared: &Shared) -> Option<System> {
     (root != Path::new("/")).then(|| System { root, mkconfig: std::env::var_os("KOROGRUB_MKCONFIG").unwrap_or("/bin/false".into()).into() })
 }
 /// Runs the helper as root. polkit asks for the password.
-fn helper(args: &[&str], input: &[&[u8]]) -> Result<Vec<u8>, String> {
+pub fn helper(args: &[&str], input: &[&[u8]]) -> Result<Vec<u8>, String> {
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("korogrub-helper"))).filter(|p| p.exists());
     let program = beside.unwrap_or("/usr/lib/korogrub/korogrub-helper".into());
     let mut c = Command::new("pkexec").arg(&program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("pkexec: {e}"))?;

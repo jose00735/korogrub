@@ -2,6 +2,7 @@
 //! drawing its menu as GRUB does, and making themes.
 pub mod defaults;
 pub mod files;
+pub mod intro;
 pub mod menu;
 pub mod script;
 pub mod store;

@@ -168,12 +168,14 @@ impl Host {
     pub fn make(&self, state: &State) -> Result<Result_, String> {
         self.make_for(state, Which::Shown(0))
     }
-    /// The themes of the coming starts, as looks.
+    /// Which look of a rotation made in Korogrub comes next.
+    pub fn next_turn(&self) -> usize {
+        script::read_env(&self.text(ENV).unwrap_or_default()).get("korogrub_look").and_then(|n| n.parse().ok()).unwrap_or(0)
+    }
+    /// The looks that take turns. A menu that does this by itself is asked for its coming starts, the next one first.
     pub fn turns(&self, state: &State) -> Result<Vec<Look>, String> {
         if let Look::Rotate { looks } = &state.look {
-            let env = script::read_env(&self.text(ENV).unwrap_or_default());
-            let next = env.get("korogrub_look").and_then(|n| n.parse::<usize>().ok()).filter(|n| self.state(None).is_ok_and(|s| s.look == state.look) && *n < looks.len()).unwrap_or(0);
-            return Ok(looks[next..].iter().chain(&looks[..next]).cloned().collect());
+            return Ok(looks.clone());
         }
         if !matches!(state.look, Look::Original) {
             return Ok(vec![state.look.clone()]);
@@ -212,7 +214,7 @@ impl Host {
                 let kept = self.copy.as_ref().map(|c| c.join(THEMES));
                 let place = dir.strip_prefix(&themes).ok().or_else(|| dir.strip_prefix(kept.as_ref()?).ok());
                 if !s.drawn.is_empty() {
-                    notes.push(format!("{} pictures of this theme are in a format GRUB cannot show. Korogrub converts them.", s.drawn.len()));
+                    notes.push(match s.drawn.len() { 1 => "One picture of this theme is in a format GRUB cannot show. Korogrub converts it.".into(), n => format!("{n} pictures of this theme are in a format GRUB cannot show. Korogrub converts them.") });
                 }
                 let there = place.filter(|_| s.drawn.is_empty()).map(|p| p.display().to_string());
                 let folder = there.as_deref().unwrap_or(name);

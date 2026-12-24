@@ -137,3 +137,37 @@ code { font:13px "Noto Sans Mono",monospace; background:#121418; border-radius:5
 .look .pic .sign { position:static; width:20px; height:20px }
 .row.long > label { width:auto }
 .pop > * { flex:none }
+#turns { flex:none; display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:13.5px; color:var(--dim) }
+.turn { padding:3px 10px; font-size:13px; border-radius:14px }
+.turn.on { border-color:var(--accent); color:var(--accent) }
+.pic .number { position:absolute; left:5px; top:5px; width:20px; height:20px; border-radius:50%; background:var(--accent); color:var(--on); font-size:12.5px; font-weight:700; line-height:20px; text-align:center }
+#section { margin-right:6px }
+#reel { flex:none; display:flex; flex-direction:column; gap:9px; padding-top:6px }
+#reel .line { display:flex; align-items:center; gap:12px; font-size:13.5px }
+#reel .seg button { padding:3px 11px; font-size:13px }
+.time { font-variant-numeric:tabular-nums; min-width:96px; text-align:right; color:var(--dim) }
+.empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:#5d6573 }
+.clip { background:var(--back); border:1px solid var(--line); border-radius:8px; overflow:hidden }
+.clip.sel { border-color:#59616f }
+.clip.move { border-color:var(--accent) }
+.clip .head { display:flex; align-items:center; gap:9px; padding:7px 9px }
+.clip.off .head img.film, .clip.off .head input { opacity:.4 }
+.clip img.film { width:74px; height:42px; object-fit:cover; border-radius:4px; background:#000; flex:none; cursor:pointer }
+.clip input { border-color:transparent; background:none; padding:3px 5px }
+.clip input:hover { border-color:var(--line) }
+.clip .edit { border-top:1px solid var(--line); padding:12px; display:flex; flex-direction:column; gap:9px; background:var(--card) }
+.clip .names { flex:1; min-width:0 }
+.clip .names div { padding-left:6px; font-size:12.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.place { flex:none; width:20px; text-align:center; color:var(--accent); font-weight:700; font-size:14px }
+.buttons { display:flex; gap:8px; flex-wrap:wrap }
+.buttons button { font-size:13.5px; padding:5px 11px }
+.choice { text-align:left; display:flex; gap:11px; align-items:flex-start; white-space:normal; background:var(--back); padding:9px 12px }
+.choice.on { border-color:var(--accent) }
+.choice .sign { margin-top:3px; flex:none }
+.choice b { font-weight:600; display:block }
+.choice span { font-size:13px; color:var(--dim) }
+.meter { height:6px; border-radius:3px; background:#121418; overflow:hidden }
+.meter i { display:block; height:100%; background:var(--accent); width:0 }
+.whole header, .whole aside, .whole #reel, .whole #notes, .whole #turns { display:none !important }
+.whole #left { padding:0 }
+.whole #stage { left:0 !important; top:0 !important; width:100% !important; height:100% !important; box-shadow:none; border-radius:0 }

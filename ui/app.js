@@ -30,10 +30,17 @@ const json = async (path, args) => (await ask(path, args)).json();
 
 let I, S, base;           // what the computer has; what the user wants; what it was
 let past = [], future = [];
-let mode = "easy", tab = "look", open = null;
-let view = { selected: null, inside: null, left: null }, last = null, testing = false;
+let section = "menu", mode = "easy", tab = "look", open = null;
+let view = { selected: null, inside: null, left: null, turn: 0 }, last = null, testing = false;
 
-const D = () => S.look.kind === "design" ? S.look.design : null;
+/** The looks that take turns: chosen here, or by the menu's own lines. */
+const turns = () => S.look.kind === "rotate" ? S.look.looks : S.look.kind === "original" && I.turns.length > 1 ? I.turns : null;
+/** Which of them comes at the next start. */
+const nextTurn = () => S.look.kind === "rotate" && same(S.look, base.look) ? I.next % S.look.looks.length : 0;
+/** The look that is shown now, in any state. */
+const shown = s => s.look.kind === "rotate" ? s.look.looks[view.turn % s.look.looks.length] : s.look;
+const setShown = (s, look) => { if (s.look.kind === "rotate") s.look.looks[view.turn % s.look.looks.length] = look; else s.look = look; };
+const D = () => shown(S).kind === "design" ? shown(S).design : null;
 const full = d => ({ ...copy(I.design), ...copy(d), background: { ...I.design.background, ...d.background }, menu: { ...I.design.menu, ...d.menu }, title_at: { ...I.design.title_at, ...d.title_at }, timer_at: { ...I.design.timer_at, ...d.timer_at } });
 
 // ---- changes ----
@@ -58,10 +65,12 @@ function step(from, to) {
   after(true);
 }
 function buttons() {
+  for (const b of document.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
+  for (const b of document.querySelectorAll("#section button")) b.classList.toggle("on", b.dataset.section === section);
+  if (section === "start") return START.buttons();
   $("#undo").disabled = !past.length || testing; $("#redo").disabled = !future.length || testing;
   $("#apply").disabled = same(S, base) || testing;
   $("#try").textContent = testing ? "End the test" : "Test in real GRUB";
-  for (const b of document.querySelectorAll("#mode button")) b.classList.toggle("on", b.dataset.mode === mode);
 }
 
 // ---- preview ----
@@ -72,15 +81,16 @@ function quickSize() {
   return D() ? m : undefined;
 }
 async function preview(quick) {
-  if (testing) return;
+  if (testing || section !== "menu" || !S) return;
   if (busy) { again = { quick }; return; }
   busy = true;
   try {
     const w = Math.round($("#stage").clientWidth * (window.devicePixelRatio || 1)) || 960;
     const size = quick ? quickSize() : undefined;
-    const r = await ask("preview", { q: { state: S, selected: view.selected, inside: view.inside, left: view.left ?? (S.timeout > 0 && view.inside == null ? S.timeout : null), w: Math.min(w, 1920), size } });
+    const r = await ask("preview", { q: { state: S, selected: view.selected, inside: view.inside, turn: view.turn, left: view.left ?? (S.timeout > 0 && view.inside == null ? S.timeout : null), w: Math.min(w, 1920), size } });
     const info = JSON.parse(r.headers.get("x-korogrub"));
     await show(await r.blob());
+    if (section !== "menu") { busy = false; return; }
     if (!size) last = info;
     fit(info); hands(info); notes(info.notes);
     $("#size").textContent = size ? $("#size").textContent : `${info.w} × ${info.h}`;
@@ -141,7 +151,7 @@ function take(ev, e, name, info, click) {
     if (mid && !guide) $("#stage").append(guide = h("div.guide")); else if (!mid && guide) { guide.remove(); guide = null; }
     const nx = Math.max(0, Math.min(100, from.x + dx)), ny = Math.max(0, Math.min(95, from.y + dy));
     e.style.left = left + nx - from.x + "%"; e.style.top = top + ny - from.y + "%";
-    change(s => { Object.assign(s.look.design[name], { x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 }); }, { group: "move" + x + y, draw: false, quick: true });
+    change(s => { Object.assign(shown(s).design[name], { x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 }); }, { group: "move" + x + y, draw: false, quick: true });
   }, () => { if (guide) guide.remove(); holding = false; grouping = null; if (moved) after(true); else if (click) click(); });
 }
 function drag(move, end) {
@@ -154,7 +164,7 @@ function choose(n) { view.selected = n; stop(); preview(); }
 function enter(n) {
   if (view.inside != null) return;
   const e = visible()[n];
-  if (e && e.submenu) { view = { selected: 0, inside: n, left: null }; preview(); hint(); }
+  if (e && e.submenu) { view = { ...view, selected: 0, inside: n, left: null }; preview(); hint(); }
 }
 function hint() { $("#hint").textContent = testing ? "This is the real GRUB in an emulator. Use the arrow keys and Enter; nothing on your computer is started." : view.inside != null ? "Inside a submenu. Esc goes back." : D() ? "Drag the menu, the title or the countdown to move them." : ""; }
 
@@ -169,12 +179,13 @@ $("#play").onclick = () => {
 
 // ---- the real GRUB ----
 $("#try").onclick = async () => {
+  if (section === "start") return START.test();
   if (testing) return endTest();
   if (I.emulator) return dialog("The emulator is not installed", [h("p", {}, "To start the real GRUB in a window, Korogrub needs QEMU. Install it with this command and try again:"), h("code", {}, I.emulator)], [["Close"]]);
   stop(); testing = true; view.inside = null; $("#hands").textContent = ""; notes([]); buttons(); hint(); $("#play").disabled = true;
   $("#badge").hidden = false; $("#badge").textContent = "Starting the real GRUB…"; $("#stage").focus();
   try {
-    await json("test/start", { q: { state: S } });
+    await json("test/start", { q: { state: S, turn: view.turn } });
     $("#badge").textContent = "Real GRUB";
     while (testing) {
       const r = await ask("test/frame", { w: String(Math.min(1920, Math.round($("#stage").clientWidth * (window.devicePixelRatio || 1)))) });
@@ -263,9 +274,9 @@ function thumb(look, img) {
     } catch (e) { img.remove(); }
   });
 }
-function lookButton(name, look, on, pick) {
+function lookButton(name, look, on, pick, number) {
   const img = h("img", { alt: "" });
-  const b = h("button.look" + (on ? ".on" : ""), { title: name, onclick: pick }, h("div.pic", {}, img), h("span", {}, name));
+  const b = h("button.look" + (on ? ".on" : ""), { title: name, onclick: pick }, h("div.pic", {}, img, number ? h("b.number", {}, String(number)) : null), h("span", {}, name));
   thumb(look, img);
   return b;
 }
@@ -274,6 +285,8 @@ function lookButton(name, look, on, pick) {
 const TABS = { easy: [["look", "Look"], ["entries", "Entries"], ["start", "Start"], ["backups", "Backups"]],
   advanced: [["look", "Look"], ["design", "Design"], ["entries", "Entries"], ["start", "Start"], ["system", "System"], ["files", "Files"], ["backups", "Backups"]] };
 function panel() {
+  if (section === "start") return START.panel();
+  turnBar();
   const p = $("#panel"), top = p.scrollTop, t = $("#tabs");
   if (!TABS[mode].some(x => x[0] === tab)) tab = "look";
   t.textContent = "";
@@ -282,7 +295,6 @@ function panel() {
   p.append(...PANELS[tab]().flat(9).filter(Boolean));
   p.scrollTop = top; hint();
 }
-const chosenPreset = () => D() && PRESETS.findIndex(p => p.name === S.look.design.name);
 function setDesign(d) {
   // Its own picks for the entries survive another look.
   const chosen = D() ? D().chosen : {};
@@ -292,18 +304,18 @@ const themeName = t => t.own ? "Made here" : t.name.replace(/[-_]/g, " ");
 
 function basics() {
   const d = D(); if (!d) return null;
-  const b = d.background, set = (k, v) => s => { s.look.design.background[k] = v; };
+  const b = d.background, set = (k, v) => s => { shown(s).design.background[k] = v; };
   return [
     group("Background",
-      seg(b.kind, [["color", "Colour"], ["gradient", "Gradient"], ["image", "Picture"]], (s, v) => { s.look.design.background.kind = v; }),
+      seg(b.kind, [["color", "Colour"], ["gradient", "Gradient"], ["image", "Picture"]], (s, v) => { shown(s).design.background.kind = v; }),
       b.kind !== "image" ? [ink(b.kind === "color" ? "Colour" : "From", () => D().background.color, (s, v) => set("color", v)(s)), b.kind === "gradient" ? [ink("To", () => D().background.color2, (s, v) => set("color2", v)(s)), slide("Direction", () => D().background.angle, (s, v) => set("angle", v)(s), 0, 360, "°", 5)] : null]
       : [h("div.walls", {}, I.wallpapers.slice(0, mode === "easy" ? 12 : 40).map(w => { const i = h("img", { alt: "" }); wall(w, i); return h("button" + (picked[w] && picked[w] === b.image ? ".on" : ""), { title: w.split("/").pop(), onclick: () => useWall(w) }, i); })),
         h("button", { onclick: pickImage }, "Choose a picture…"),
         slide("Blur", () => D().background.blur, (s, v) => set("blur", v)(s), 0, 60),
         slide("Darken", () => D().background.dim, (s, v) => set("dim", v)(s), 0, 90, "%")]),
-    group("Colour", h("div.chips", {}, SWATCHES.map(c => h("button.chip" + (d.accent === c ? ".on" : ""), { style: "background:" + c, "aria-label": c, onclick: () => change(s => { s.look.design.accent = c; }) }))),
-      ink("Highlight", () => D().accent, (s, v) => { s.look.design.accent = v; }), ink("Text", () => D().text, (s, v) => { s.look.design.text = v; })),
-    group("Title", text(d.title, (s, v) => { s.look.design.title = v; }, { placeholder: "No title", maxLength: 80 })),
+    group("Colour", h("div.chips", {}, SWATCHES.map(c => h("button.chip" + (d.accent === c ? ".on" : ""), { style: "background:" + c, "aria-label": c, onclick: () => change(s => { shown(s).design.accent = c; }) }))),
+      ink("Highlight", () => D().accent, (s, v) => { shown(s).design.accent = v; }), ink("Text", () => D().text, (s, v) => { shown(s).design.text = v; })),
+    group("Title", text(d.title, (s, v) => { shown(s).design.title = v; }, { placeholder: "No title", maxLength: 80 })),
   ];
 }
 const picked = {};
@@ -315,49 +327,84 @@ function wall(path, img) {
   queue = queue.then(async () => { if (!img.isConnected) return; try { const s = URL.createObjectURL(await (await ask("thumb", { path, w: "160" })).blob()); wallCache.set(path, s); img.src = s; } catch (e) { img.remove(); } });
 }
 async function useWall(w) {
-  try { const r = await json("keep", { path: w }); picked[w] = r.path; change(s => { usePicture(s.look.design.background, r.path); }); } catch (e) { notes([], e.message); }
+  try { const r = await json("keep", { path: w }); picked[w] = r.path; change(s => { usePicture(shown(s).design.background, r.path); }); } catch (e) { notes([], e.message); }
 }
 async function pickImage() {
-  try { const r = await json("pick", { kind: "image" }); if (r) change(s => { usePicture(s.look.design.background, r.path); }); } catch (e) { notes([], e.message); }
+  try { const r = await json("pick", { kind: "image" }); if (r) change(s => { usePicture(shown(s).design.background, r.path); }); } catch (e) { notes([], e.message); }
 }
 async function pickTheme() {
-  try { const r = await json("pick", { kind: "theme" }); if (r) { I.themes = r.themes; thumbs.clear(); change(s => { s.look = { kind: "theme", path: r.path }; }); } } catch (e) { notes([], e.message); }
+  try { const r = await json("pick", { kind: "theme" }); if (r) { I.themes = r.themes; thumbs.clear(); pickLook({ kind: "theme", path: r.path }); } } catch (e) { notes([], e.message); }
+}
+
+// ---- looks that take turns ----
+const lookName = l => l.kind === "design" ? l.design.name || "Your design" : l.kind === "theme" ? l.path.split("/").pop().replace(/[-_]/g, " ") : l.kind === "plain" ? "Text menu" : "As it is now";
+function turnBar() {
+  const box = $("#turns"), t = turns(); box.textContent = ""; box.hidden = !t;
+  if (!t) return;
+  const first = nextTurn(), order = t.map((_, k) => (first + k) % t.length), at = view.turn % t.length;
+  box.append(h("span", {}, "Changes at every start:"), ...order.map((n, k) => [k ? h("span.arrow", {}, "›") : null, h("button.turn" + (n === at ? ".on" : ""), { title: "Show this one", onclick: () => { view.turn = n; view.inside = null; panel(); preview(); } }, (k === 0 ? "Next: " : "") + lookName(t[n]))]).flat().filter(Boolean), h("span.arrow", {}, "› and again"));
+}
+/** From one look to several, or back. */
+function takeTurns(on) {
+  change(s => {
+    if (on) { const l = shown(s); s.look = { kind: "rotate", looks: l.kind === "design" || l.kind === "theme" ? [copy(l)] : [{ kind: "design", design: { ...full(PRESETS[0].d), name: PRESETS[0].name } }] }; view.turn = 0; }
+    else { s.look = copy(turns()[view.turn % turns().length]); view.turn = 0; }
+  });
+}
+const sameLook = (a, b) => a.kind === b.kind && (a.kind === "design" ? (a.design.name || "") === (b.design.name || "") : same(a, b));
+/** A card was clicked: this look, or in or out of the looks that take turns. */
+function pickLook(look) {
+  change(s => {
+    const t = turns();
+    if (!t) { s.look = look; return; }
+    const list = copy(t), at = list.findIndex(l => sameLook(l, look));
+    if (at < 0) { list.push(look); view.turn = list.length - 1; }
+    else if (list.length > 1) { list.splice(at, 1); view.turn = Math.min(view.turn, list.length - 1); }
+    s.look = { kind: "rotate", looks: list };
+  });
 }
 
 const PANELS = {
   look() {
-    const now = base.look, n = chosenPreset(), plain = { kind: "plain", normal: "", highlight: "" };
-    const nowOwn = now.kind !== "plain";
+    const now = base.look, plain = { kind: "plain", normal: "", highlight: "" }, many = turns();
+    const nowOwn = now.kind !== "plain" && now.kind !== "rotate" && !(now.kind === "original" && many && S.look.kind === "original");
+    const place = l => many ? many.findIndex(x => sameLook(x, l)) : -1;
+    const card = (name, l) => { const n = place(l); return lookButton(name, l, many ? n >= 0 : !same(S.look, now) && sameLook(S.look, l) || S.look.kind === "theme" && same(S.look, l), () => pickLook(l), n >= 0 ? n + 1 : 0); };
     return [
+      group("At each start",
+        h("div.seg", {}, [[false, "Always the same look"], [true, "A different look"]].map(([v, t]) => h("button" + (v === !!many ? ".on" : ""), { onclick: () => { if (v !== !!many) takeTurns(v); } }, t))),
+        many ? h("p.dim.small", {}, S.look.kind === "original" ? "Your grub.cfg already does this by itself. " : "", `${many.length} ${many.length === 1 ? "look takes" : "looks take"} turns, in the order of the numbers. Click a look to add it or take it out.`) : null),
       h("div.looks", {},
-        nowOwn ? lookButton("As it is now", now, same(S.look, now), () => change(s => { s.look = copy(now); })) : null,
-        PRESETS.map((p, i) => lookButton(p.name, { kind: "design", design: { ...full(p.d), name: p.name } }, n === i && !same(S.look, now), () => change(s => { s.look = setDesign(p.d); s.look.design.name = p.name; }))),
-        I.themes.filter(t => !t.own).map(t => lookButton(themeName(t), { kind: "theme", path: t.path }, S.look.kind === "theme" && S.look.path === t.path, () => change(s => { s.look = { kind: "theme", path: t.path }; }))),
-        lookButton("Text only", plain, S.look.kind === "plain", () => change(s => { s.look = now.kind === "plain" ? copy(now) : plain; })),
+        nowOwn || now.kind === "rotate" || (now.kind === "original" && S.look.kind !== "original") ? lookButton(I.turns.length > 1 ? `As it is now (${I.turns.length} looks)` : "As it is now", now, same(S.look, now), () => change(s => { s.look = copy(now); view.turn = 0; })) : null,
+        PRESETS.map(p => card(p.name, { kind: "design", design: { ...full(p.d), name: p.name, chosen: D() ? D().chosen : {} } })),
+        // A design that is no longer like the one it began with is still in the list by its name.
+        I.themes.filter(t => !t.own).map(t => card(themeName(t), { kind: "theme", path: t.path })),
+        many ? null : lookButton("Text only", plain, S.look.kind === "plain", () => change(s => { s.look = now.kind === "plain" ? copy(now) : plain; })),
         h("button.look", { onclick: pickTheme }, h("div.pic", {}, h("div", {}, sign("plus"))), h("span", {}, "Add a theme…"))),
+      many && D() ? h("h2", { style: "margin:0" }, "Change “" + lookName(shown(S)) + "”") : null,
       S.look.kind === "plain" && mode === "advanced" ? plainColours() : null,
       basics(),
     ];
   },
   design() {
     const d = D();
-    if (!d) return [h("p.dim", {}, "These settings belong to Korogrub's own designs. Choose one under Look, and then every part of it can be changed here."), h("button", { onclick: () => { change(s => { s.look = setDesign(PRESETS[0].d); s.look.design.name = PRESETS[0].name; }); } }, "Start with " + PRESETS[0].name)];
-    const num = (name, k, a, b, unit, by) => slide(name, () => D()[k], (s, v) => { s.look.design[k] = v; }, a, b, unit, by);
-    const spot = (name, k, f, a, b) => slide(name, () => D()[k][f], (s, v) => { s.look.design[k][f] = v; }, a, b, "%", .5);
+    if (!d) return [h("p.dim", {}, "These settings belong to Korogrub's own designs. Choose one under Look, and then every part of it can be changed here."), h("button", { onclick: () => { change(s => { setShown(s, setDesign(PRESETS[0].d)); shown(s).design.name = PRESETS[0].name; }); } }, "Start with " + PRESETS[0].name)];
+    const num = (name, k, a, b, unit, by) => slide(name, () => D()[k], (s, v) => { shown(s).design[k] = v; }, a, b, unit, by);
+    const spot = (name, k, f, a, b) => slide(name, () => D()[k][f], (s, v) => { shown(s).design[k][f] = v; }, a, b, "%", .5);
     const pics = d.pictures === "yes" || d.pictures === "auto" && (I.secure || !I.generated);
     return [
-      group("Text", drop("Font", d.font, I.fonts.map(f => [f, f]), (s, v) => { s.look.design.font = v; }, true), num("Size", "size", 10, 60), toggle("Bold", d.bold, (s, v) => { s.look.design.bold = v; }),
-        ink("Text", () => D().text, (s, v) => { s.look.design.text = v; }), pics ? null : ink("Chosen entry", () => D().text_on, (s, v) => { s.look.design.text_on = v; })),
+      group("Text", drop("Font", d.font, I.fonts.map(f => [f, f]), (s, v) => { shown(s).design.font = v; }, true), num("Size", "size", 10, 60), toggle("Bold", d.bold, (s, v) => { shown(s).design.bold = v; }),
+        ink("Text", () => D().text, (s, v) => { shown(s).design.text = v; }), pics ? null : ink("Chosen entry", () => D().text_on, (s, v) => { shown(s).design.text_on = v; })),
       group("Entries", num("Height", "row", 30, 140), num("Distance", "gap", 0, 40), num("Round corners", "round", 0, 50),
-        row("Chosen entry", seg(d.select, [["fill", "Filled"], ["outline", "Outline"], ["line", "Line"]], (s, v) => { s.look.design.select = v; })),
-        ink("Highlight", () => D().accent, (s, v) => { s.look.design.accent = v; }), toggle("Icons", d.icons, (s, v) => { s.look.design.icons = v; })),
-      group("Menu", spot("Middle", "menu", "x", 0, 100), spot("Top", "menu", "y", 0, 90), spot("Width", "menu", "w", 12, 100), ink("Panel", () => D().panel, (s, v) => { s.look.design.panel = v; }), num("Panel strength", "panel_solid", 0, 100, "%"), num("Margin", "pad", 0, 60)),
-      group("Title", text(d.title, (s, v) => { s.look.design.title = v; }, { placeholder: "No title", maxLength: 80 }), num("Size", "title_size", 16, 160), spot("Middle", "title_at", "x", 0, 100), spot("Top", "title_at", "y", 0, 95)),
-      group("Countdown", seg(d.timer, [["bar", "Bar"], ["circle", "Circle"], ["text", "Text"], ["none", "None"]], (s, v) => { s.look.design.timer = v; if (v === "circle") s.look.design.timer_at.y = Math.min(s.look.design.timer_at.y, 82); }),
-        d.timer === "text" ? [text(d.timer_text, (s, v) => { s.look.design.timer_text = v; }), h("p.dim.small", {}, "%d becomes the seconds that are left." + (I.secure ? " With Secure Boot it appears in GRUB's own small font." : ""))] : null,
+        row("Chosen entry", seg(d.select, [["fill", "Filled"], ["outline", "Outline"], ["line", "Line"]], (s, v) => { shown(s).design.select = v; })),
+        ink("Highlight", () => D().accent, (s, v) => { shown(s).design.accent = v; }), toggle("Icons", d.icons, (s, v) => { shown(s).design.icons = v; })),
+      group("Menu", spot("Middle", "menu", "x", 0, 100), spot("Top", "menu", "y", 0, 90), spot("Width", "menu", "w", 12, 100), ink("Panel", () => D().panel, (s, v) => { shown(s).design.panel = v; }), num("Panel strength", "panel_solid", 0, 100, "%"), num("Margin", "pad", 0, 60)),
+      group("Title", text(d.title, (s, v) => { shown(s).design.title = v; }, { placeholder: "No title", maxLength: 80 }), num("Size", "title_size", 16, 160), spot("Middle", "title_at", "x", 0, 100), spot("Top", "title_at", "y", 0, 95)),
+      group("Countdown", seg(d.timer, [["bar", "Bar"], ["circle", "Circle"], ["text", "Text"], ["none", "None"]], (s, v) => { shown(s).design.timer = v; if (v === "circle") shown(s).design.timer_at.y = Math.min(shown(s).design.timer_at.y, 82); }),
+        d.timer === "text" ? [text(d.timer_text, (s, v) => { shown(s).design.timer_text = v; }), h("p.dim.small", {}, "%d becomes the seconds that are left." + (I.secure ? " With Secure Boot it appears in GRUB's own small font." : ""))] : null,
         d.timer !== "none" ? [spot("Middle", "timer_at", "x", 0, 100), spot("Top", "timer_at", "y", 0, 97), d.timer === "bar" ? spot("Width", "timer_at", "w", 5, 100) : null] : null),
-      group("Other", toggle("Help line at the bottom", d.hint, (s, v) => { s.look.design.hint = v; }),
-        row("Names as pictures", seg(d.pictures, [["auto", "Automatic"], ["yes", "Always"], ["no", "Never"]], (s, v) => { s.look.design.pictures = v; })),
+      group("Other", toggle("Help line at the bottom", d.hint, (s, v) => { shown(s).design.hint = v; }),
+        row("Names as pictures", seg(d.pictures, [["auto", "Automatic"], ["yes", "Always"], ["no", "Never"]], (s, v) => { shown(s).design.pictures = v; })),
         h("p.dim.small", {}, "Pictures look smoother, and Secure Boot only allows them. With fonts, entries that appear later also have a name.")),
     ];
   },
@@ -458,7 +505,7 @@ function child(c, i, j) {
 const code = (e, i) => { const a = h("textarea", { value: e.custom, style: "height:130px", spellcheck: false, onchange: ev => change(s => { s.entries[i].custom = ev.target.value; }, { draw: false }) }); return h("div.pop", {}, h("span.dim.small", {}, "GRUB runs these commands when the entry is chosen."), a); };
 function iconPicker(e) {
   const now = D().chosen[e.key] || guess(e);
-  return h("div.pop", {}, h("div.icons", {}, I.icons.map(n => h("button" + (n === now ? ".on" : ""), { title: n, onclick: () => { open = null; change(s => { s.look.design.chosen[e.key] = n; }); } }, h("img", { src: iconUrl(n), alt: n })))));
+  return h("div.pop", {}, h("div.icons", {}, I.icons.map(n => h("button" + (n === now ? ".on" : ""), { title: n, onclick: () => { open = null; change(s => { shown(s).design.chosen[e.key] = n; }); } }, h("img", { src: iconUrl(n), alt: n })))));
 }
 function move(ev, i, box, list) {
   const rows = [...list.children].filter(x => x.classList.contains("entry") && !x.classList.contains("under")), rects = rows.map(r => r.getBoundingClientRect());
@@ -491,14 +538,15 @@ function diff(a, b) {
 
 // ---- applying ----
 function dialog(title, body, ends) {
+  if (section === "start") START.pause(true);
   const box = $("#box"); box.textContent = "";
-  box.append(h("h2", {}, title), ...[body].flat(), h("div.end", {}, ends.map(([t, fn, main]) => h("button" + (main ? ".main" : ""), { onclick: () => { $("#veil").hidden = true; fn && fn(); } }, t))));
+  box.append(h("h2", {}, title), ...[body].flat(), h("div.end", {}, ends.map(([t, fn, main]) => h("button" + (main ? ".main" : ""), { onclick: () => { $("#veil").hidden = true; if (section === "start") START.place(); fn && fn(); } }, t))));
   $("#veil").hidden = false;
 }
 /** The changes in words. */
 function summary() {
   const out = [], name = k => { const p = k.split(/(?<!>)>(?!>)/).map(x => x.replace(/>>/g, ">")); const e = S.entries.find(x => x.key === p[0]); return e ? e.title : k; };
-  if (!same(S.look, base.look)) out.push(S.look.kind === "design" ? "New look" + (S.look.design.name ? ": " + S.look.design.name : "") : S.look.kind === "theme" ? "Theme " + S.look.path.split("/").pop() : S.look.kind === "plain" ? "Text menu" : "The look from your own file");
+  if (!same(S.look, base.look)) out.push(S.look.kind === "rotate" ? "A different look at every start: " + S.look.looks.map(lookName).join(", ") : S.look.kind === "design" ? "New look" + (D().name ? ": " + D().name : "") : S.look.kind === "theme" ? "Theme " + S.look.path.split("/").pop() : S.look.kind === "plain" ? "Text menu" : "The look from your own file");
   if (S.timeout !== base.timeout) out.push(S.timeout < 0 ? "The menu waits for ever" : `The menu waits ${S.timeout} s`);
   if (S.style !== base.style) out.push(S.style === "menu" ? "The menu is shown while it waits" : "The menu is hidden while it waits");
   if (S.default !== base.default) out.push(S.default === "saved" ? "The entry used last starts by itself" : `“${name(S.default)}” starts by itself`);
@@ -512,12 +560,13 @@ function summary() {
   return out;
 }
 $("#apply").onclick = () => {
+  if (section === "start") return START.apply();
   const l = summary();
   dialog("Apply these changes?", [h("ul", {}, l.map(t => h("li", {}, t))), h("p.dim.small", {}, "Korogrub keeps a copy of the present menu first. You can go back to it under Backups.")], [["Cancel"], ["Apply", () => finish(l.join(", ")), true]]);
 };
-async function work(title, fn, done) {
+async function work(title, fn, done, use = load) {
   dialog(title, [h("p.dim", {}, "This takes a few seconds. You may be asked for your password.")], []);
-  try { load(await fn()); dialog(done, [], [["Good", null, true]]); }
+  try { use(await fn()); dialog(done, [], [["Good", null, true]]); }
   catch (e) { dialog("Nothing was changed", [h("p", { style: "white-space:pre-wrap" }, e.message)], [["Close", null, true]]); }
 }
 const finish = note => work("Changing GRUB…", () => json("apply", { q: { state: S, note: note.slice(0, 300) } }), "Done. You will see it the next time the computer starts.");
@@ -526,7 +575,8 @@ const goBack = b => dialog("Go back?", [h("p", {}, "GRUB's files become what the
 function load(i) {
   I = i;
   if (I.locked) return locked();
-  S = copy(I.state); base = copy(I.state); past = []; future = []; grouping = null; open = null; view = { selected: null, inside: null, left: null };
+  I.turns ||= [];
+  S = copy(I.state); base = copy(I.state); past = []; future = []; grouping = null; open = null; view = { selected: null, inside: null, left: null, turn: 0 };
   $("#veil").hidden = true; thumbs.clear();
   panel(); buttons(); preview();
 }
@@ -534,18 +584,27 @@ function locked() {
   dialog("Your menu is protected", [h("p", {}, "On this computer only the administrator can read GRUB's menu. Korogrub needs your password to show it. Nothing is changed.")], [["Continue", async () => { try { load(await json("unlock")); } catch (e) { dialog("The menu cannot be read", [h("p", {}, e.message)], [["Try again", locked, true]]); } }, true]]);
 }
 
-$("#undo").onclick = () => step(past, future);
-$("#redo").onclick = () => step(future, past);
+$("#undo").onclick = () => section === "start" ? START.step(-1) : step(past, future);
+$("#redo").onclick = () => section === "start" ? START.step(1) : step(future, past);
+function go(to) {
+  if (to === section || testing) return;
+  section = to; open = null; stop();
+  for (const id of ["#screen", "#hands", "#bar"]) $(id).hidden = to === "start";
+  $("#reel").hidden = to !== "start"; $("#turns").hidden = true; notes([]);
+  if (to === "start") START.enter(); else { START.leave(); panel(); buttons(); preview(); }
+}
+$("#section").onclick = e => { const s = e.target.dataset.section; if (s) go(s); };
 $("#mode").onclick = e => { const m = e.target.dataset.mode; if (m) { mode = m; panel(); buttons(); } };
-addEventListener("resize", () => { fit(); clearTimeout(window.again); window.again = setTimeout(() => preview(), 200); });
+addEventListener("resize", () => { fit(); if (section === "start") return START.place(); clearTimeout(window.again); window.again = setTimeout(() => preview(), 200); });
 addEventListener("keydown", e => {
   const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if (section === "start") return START.key(e, typing);
   if (testing && !typing) { e.preventDefault(); ask("test/key", { key: e.key }).catch(() => {}); return; }
   if (e.ctrlKey && !typing && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.shiftKey || e.key.toLowerCase() === "y" ? step(future, past) : step(past, future); return; }
   if (!$("#veil").hidden || document.activeElement !== $("#stage") || !last) return;
   const n = view.inside != null ? visible()[view.inside].children.filter(c => !c.hidden).length : visible().length, at = view.selected == null ? last.selected : view.selected;
   if (e.key === "ArrowDown") choose(Math.min(n - 1, at + 1)); else if (e.key === "ArrowUp") choose(Math.max(0, at - 1)); else if (e.key === "Enter") enter(at);
-  else if (e.key === "Escape" && view.inside != null) { view = { selected: view.inside, inside: null, left: null }; preview(); hint(); } else return;
+  else if (e.key === "Escape" && view.inside != null) { view = { ...view, selected: view.inside, inside: null, left: null }; preview(); hint(); } else return;
   e.preventDefault();
 });
 json("info").then(load).catch(e => { dialog("Korogrub cannot start", [h("p", {}, e.message)], [["Try again", () => location.reload(), true]]); });
