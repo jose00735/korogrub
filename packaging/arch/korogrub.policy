@@ -2,10 +2,10 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <action id="io.github.jose00735.korogrub.change">
-    <description>Read or change the GRUB menu</description>
-    <description xml:lang="es">Leer o cambiar el menú de GRUB</description>
-    <message>Korogrub needs your password to change the GRUB menu</message>
-    <message xml:lang="es">Korogrub necesita tu contraseña para cambiar el menú de GRUB</message>
+    <description>Read or change the GRUB menu and the start-up</description>
+    <description xml:lang="es">Leer o cambiar el menú de GRUB y el arranque</description>
+    <message>Korogrub needs your password to change the GRUB menu or the start-up</message>
+    <message xml:lang="es">Korogrub necesita tu contraseña para cambiar el menú de GRUB o el arranque</message>
     <icon_name>korogrub</icon_name>
     <defaults>
       <allow_any>no</allow_any>

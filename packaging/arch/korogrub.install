@@ -1,3 +1,4 @@
 post_remove() {
-  echo "Your GRUB menu stays as it is now. The copies of the old one are in /var/lib/korogrub/backups."
+  echo "Your GRUB menu and your start-up intros stay as they are now."
+  echo "Copies of the old ones are in /var/lib/korogrub/backups and /var/lib/korogrub/intro-backups."
 }

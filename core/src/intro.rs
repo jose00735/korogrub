@@ -195,10 +195,14 @@ impl Intros {
         let mut plan: Plan = serde_json::from_str(&self.text(PLAN)).unwrap_or_default();
         let (on, off) = (self.names(CLIPS), self.names(OFF));
         let row = on.iter().any(|n| n == ROW);
+        let conf = self.text(&self.hooks_file());
+        let playing = self.there() && conf.lines().any(|l| l.starts_with("HOOKS=") && l.contains("koroarch-intro"));
+        // While the intros are switched off there is no video of the row, but it is still what was chosen.
+        let resting = plan.mode == "row" && !playing;
         plan.clips.retain(|c| on.contains(&c.name) || off.contains(&c.name));
         for c in &mut plan.clips {
             // koroarch-intros may have moved it.
-            if !row {
+            if !row && !resting {
                 c.on = on.contains(&c.name);
             }
             // The file it came from may be gone; what is installed is complete by itself.
@@ -213,17 +217,16 @@ impl Intros {
                 }
             }
         }
-        if plan.mode == "row" && !row {
+        if plan.mode == "row" && !row && !resting {
             plan.mode = "random".into();
         }
         if !plan.clips.iter().any(|c| c.name == plan.one) {
             plan.one = plan.clips.first().map(|c| c.name.clone()).unwrap_or_default();
         }
         let s = self.text(SETTINGS);
-        let conf = self.text(&self.hooks_file());
         Start {
             plan,
-            on: self.there() && conf.lines().any(|l| l.starts_with("HOOKS=") && l.contains("koroarch-intro")),
+            on: playing,
             sound: value(&s, "sound").is_none_or(|v| v != "0"),
             volume: value(&s, "volume").and_then(|v| v.parse().ok()).unwrap_or(60).min(100),
             wait: value(&s, "wait").and_then(|v| v.parse().ok()).unwrap_or(3.0),
@@ -460,7 +463,7 @@ impl Intros {
     }
     fn change(&self, c: &Change, data: &mut dyn Read) -> Result<()> {
         let s = &c.start;
-        let row = s.plan.mode == "row";
+        let row = s.plan.mode == "row" && s.on;
         let incoming = self.at("var/lib/korogrub/incoming");
         let _ = fs::remove_dir_all(&incoming);
         fs::create_dir_all(&incoming)?;
@@ -525,7 +528,7 @@ impl Intros {
                 let _ = fs::remove_file(&other);
             }
         }
-        if row && s.on {
+        if row {
             let new = incoming.join(format!("{ROW}.mp4"));
             let to = self.at(CLIPS).join(format!("{ROW}.mp4"));
             if new.exists() {
@@ -703,6 +706,15 @@ mod tests {
         s.on = true;
         i.apply(&change(&i, s.clone()), &mut &b""[..]).unwrap();
         assert_eq!(i.text("etc/mkinitcpio.conf.d/k.conf"), "HOOKS=(base systemd koroarch-intro plymouth)\n");
+        // A row that is chosen while nothing plays is still chosen later.
+        let mut r = s.clone();
+        (r.on, r.plan.mode, r.plan.clips[1].on) = (false, "row".into(), false);
+        i.apply(&change(&i, r.clone()), &mut &b""[..]).unwrap();
+        assert_eq!(i.read(), r);
+        r.on = true;
+        i.apply(&Change { clips: vec![(ROW.into(), 3)], ..change(&i, r.clone()) }, &mut &b"all"[..]).unwrap();
+        assert_eq!((i.read(), i.names(CLIPS)), (r, vec![ROW.to_string()]));
+        i.apply(&change(&i, s.clone()), &mut &b""[..]).unwrap();
         for bad in ["../x", "", "a b", ROW] {
             let mut b = s.clone();
             b.plan.clips[0].name = bad.into();

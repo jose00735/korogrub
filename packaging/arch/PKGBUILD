@@ -1,14 +1,18 @@
 # Arch package for Korogrub. Build it with ../../make-arch-package.sh, from the last commit of this folder.
 pkgname=korogrub
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Change GRUB's menu with a live preview: looks, entries, countdown"
+pkgdesc="Change GRUB's menu and the start-up intros with a live preview"
 arch=(x86_64)
 license=(GPL-3.0-or-later OFL-1.1)
 depends=(grub polkit libarchive xdg-desktop-portal fontconfig freetype2 libpng bzip2 brotli
          libglvnd wayland libxkbcommon dbus zlib expat glibc libgcc libstdc++ hicolor-icon-theme)
 makedepends=(cargo clang lld git)
-optdepends=('qemu-system-x86: test the menu in the real GRUB'
+optdepends=('ffmpeg: show, change and add start-up intros'
+            'libpulse: hear the start-up intros'
+            'plymouth: the picture while Linux starts'
+            'mkinitcpio: change the start-up intros and Plymouth'
+            'qemu-system-x86: test the menu in the real GRUB, and the real start'
             'edk2-ovmf: test the menu in the real GRUB'
             'os-prober: let grub-mkconfig find Windows and other systems')
 install=korogrub.install

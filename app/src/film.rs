@@ -151,6 +151,21 @@ pub fn sound_of(p: &Part) -> Option<(&str, f64)> {
     }
 }
 
+/// Whether the graphics card can read a video: it does so with a small part of the work.
+fn on_card(file: &str) -> bool {
+    static KNOWN: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+    if let Some(k) = KNOWN.lock().unwrap().get_or_insert_default().get(file) {
+        return *k;
+    }
+    let out = Command::new("ffmpeg").args(["-v", "error", "-nostdin", "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-i", file, "-an", "-vf", &(card(320, 180) + "format=rgba"), "-frames:v", "1", "-f", "rawvideo", "-"]).stderr(Stdio::null()).output();
+    let yes = out.is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+    KNOWN.lock().unwrap().get_or_insert_default().insert(file.into(), yes);
+    yes
+}
+fn card(w: usize, h: usize) -> String {
+    format!("scale_vaapi=w={w}:h={h}:force_original_aspect_ratio=decrease:force_divisible_by=2:format=nv12,hwdownload,format=nv12,")
+}
+
 struct Kill(Child);
 impl Drop for Kill {
     fn drop(&mut self) {
@@ -233,7 +248,13 @@ impl Film {
     fn reader(p: &Part, skip: f64, w: usize, h: usize, one: bool) -> Result<(Kill, Receiver<Arc<Frame>>), String> {
         let left = p.length()? - skip;
         let mut c = Command::new("ffmpeg");
-        c.args(["-v", "error", "-nostdin", "-ss", &arg(p.cut.from.max(0.0) + skip), "-t", &arg(left), "-i", &p.file, "-an", "-vf", &(picture(p, skip, w, h, FPS)? + ",format=rgba")]);
+        c.args(["-v", "error", "-nostdin"]);
+        let mut first = String::new();
+        if on_card(&p.file) {
+            c.args(["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]);
+            first = card(w, h);
+        }
+        c.args(["-ss", &arg(p.cut.from.max(0.0) + skip), "-t", &arg(left), "-i", &p.file, "-an", "-vf", &(first + &picture(p, skip, w, h, FPS)? + ",format=rgba")]);
         if one {
             c.args(["-frames:v", "1"]);
         }
@@ -352,6 +373,7 @@ impl Film {
         }
         // The sound needs this long to reach the speaker.
         let t0 = Instant::now() + Duration::from_millis(if out.is_some() { 70 } else { 0 });
+        let mut last = Instant::now();
         let mut begin = -skip; // of the current part, in seconds after t0
         for n in first..reel.parts.len() {
             if n > first {
@@ -384,11 +406,12 @@ impl Film {
                 k += 1;
                 if due > now {
                     std::thread::sleep(due - now);
-                } else if now - due > Duration::from_millis(25) {
-                    // Too late to be seen: the next one is on time again.
+                } else if now - due > Duration::from_millis(25) && last.elapsed() < Duration::from_millis(100) {
+                    // Too late to be seen: the next one is on time again. On a busy computer some are shown anyway.
                     self.now.lock().unwrap().late += 1;
                     continue;
                 }
+                last = Instant::now();
                 let at = reel.from + begin + time;
                 match frame {
                     Some(f) => if !self.show(turn, f, at) { return Ok(()) },
@@ -435,9 +458,19 @@ impl Film {
             let t0 = Instant::now();
             let mut next = t0;
             let mut end = String::new();
-            while me.is(turn) && t0.elapsed().as_secs_f64() < seconds {
+            // Until Linux has a screen, the emulator shows texts of its own that a real start does not have.
+            let mut screen = None;
+            while me.is(turn) && t0.elapsed().as_secs_f64() < screen.map_or(40.0, |s: f64| s + seconds) {
                 match machine.picture() {
-                    Ok(i) => { let (w, h) = (i.w, i.h); me.show(turn, Arc::new(Frame { w, h, px: i.px.into_flattened() }), t0.elapsed().as_secs_f64()); }
+                    Ok(i) if screen.is_none() && i.w < 1024 => { me.show(turn, Film::black(16, 9), t0.elapsed().as_secs_f64()); }
+                    Ok(i) => {
+                        if screen.is_none() {
+                            let s = t0.elapsed().as_secs_f64();
+                            screen = Some(s);
+                            me.now.lock().unwrap().length = s + seconds;
+                        }
+                        let (w, h) = (i.w, i.h); me.show(turn, Arc::new(Frame { w, h, px: i.px.into_flattened() }), t0.elapsed().as_secs_f64());
+                    }
                     Err(e) => { end = e; break }
                 }
                 next += Duration::from_secs_f64(1.0 / FPS);

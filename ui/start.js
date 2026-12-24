@@ -308,7 +308,7 @@ const START = (() => {
   }
   function apply() {
     const l = summary();
-    dialog("Apply these changes?", [h("ul", {}, l.map(t => h("li", {}, t))), h("p.dim.small", {}, "Korogrub keeps a copy first, and then makes the files that start Linux again if they have to change. That takes up to a minute. If anything fails, the old ones are put back.")], [["Cancel"], ["Apply", async () => {
+    dialog("Apply these changes?", [h("ul", {}, l.map(t => h("li", {}, t))), h("p.dim.small", {}, "Korogrub keeps a copy first, and then makes the files that start Linux again if they have to change. That takes about a minute, and longer when videos have to be made. If anything fails, the old ones are put back.")], [["Cancel"], ["Apply", async () => {
       const end = progress("Changing the start-up…");
       try { const r = await json("start/apply", { q: P, note: l.join(", ").slice(0, 300) }); end(); load(r); dialog("Done. You will see it at the next start.", [], [["Good", null, true]]); }
       catch (e) { end(); dialog("Nothing was changed", [h("p", { style: "white-space:pre-wrap" }, e.message)], [["Close", null, true]]); }

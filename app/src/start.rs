@@ -319,7 +319,15 @@ fn make(shared: &Shared, parts: &[Part], what: &str) -> Result<PathBuf, String> 
     }
     filters += &format!("{joined}concat=n={}:v=1:a=1[v][a]", parts.len());
     let temp = out.with_extension("new.mp4");
-    let mut child = c.args(["-filter_complex", &filters, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]).arg(&temp)
+    // When only the sound is different, the pictures stay exactly as they are.
+    let same = matches!((parts, &all[..]), ([p], [f]) if fits(f, Path::new(&p.file), screen) && Cut { volume: 1.0, sound: "own".into(), ..p.cut.clone() } == Cut::default());
+    if same {
+        let sound = filters.split(';').find(|f| f.ends_with("[a0]")).expect("made above");
+        c.args(["-filter_complex", &sound.replace("[a0]", "[a]"), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy"]);
+    } else {
+        c.args(["-filter_complex", &filters, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+    }
+    let mut child = c.args(["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"]).arg(&temp)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg: {e}"))?;
     for l in BufReader::new(child.stdout.take().expect("piped")).lines().map_while(Result::ok) {
         if let Some(t) = l.strip_prefix("out_time_us=").and_then(|t| t.parse::<f64>().ok()) {
@@ -360,7 +368,7 @@ fn test(shared: &Shared, intros: &Intros, s: &Start, what: &str) -> Answer {
     let length: f64 = parts.iter().map(Part::length).sum::<Result<f64, _>>()?;
     working("Making start-up files for the test", 0.0);
     let folder = Some(staged(shared).join(&s.theme)).filter(|d| good_name(&s.theme) && d.is_dir());
-    let seconds = if clip.is_some() { length + 5.5 } else { 14.0 };
+    let seconds = if clip.is_some() { length + s.wait + 1.5 } else { 10.0 };
     let m = Arc::new(Machine::linux(&RealStart { clip, settings: settings(intros, s), length, theme: s.theme.clone(), folder })?);
     *shared.machine.lock().unwrap() = Some(m.clone());
     shared.film.watch(m, seconds);
