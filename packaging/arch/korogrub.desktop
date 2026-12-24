@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Korogrub
+GenericName=Boot menu settings
+GenericName[es]=Ajustes del menú de arranque
+Comment=Change how GRUB looks and what it starts
+Comment[es]=Cambia el aspecto de GRUB y lo que arranca
+Exec=korogrub
+Icon=korogrub
+Terminal=false
+Categories=System;
+Keywords=grub;boot;theme;arranque;tema;
+StartupWMClass=korogrub

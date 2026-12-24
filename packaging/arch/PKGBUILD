@@ -1,0 +1,46 @@
+# Arch package for Korogrub. Build it with ../../make-arch-package.sh, from the last commit of this folder.
+pkgname=korogrub
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Change GRUB's menu with a live preview: looks, entries, countdown"
+arch=(x86_64)
+license=(GPL-3.0-or-later OFL-1.1)
+depends=(grub polkit libarchive xdg-desktop-portal fontconfig freetype2 libpng bzip2 brotli
+         libglvnd wayland libxkbcommon dbus zlib expat glibc libgcc libstdc++ hicolor-icon-theme)
+makedepends=(cargo clang lld git)
+optdepends=('qemu-system-x86: test the menu in the real GRUB'
+            'edk2-ovmf: test the menu in the real GRUB'
+            'os-prober: let grub-mkconfig find Windows and other systems')
+install=korogrub.install
+# Link-time optimisation breaks the C parts of Servo.
+options=(!lto !debug)
+source=("korogrub::git+file://$(realpath "$startdir/../..")")
+sha256sums=(SKIP)
+
+prepare() {
+  cd korogrub
+  cargo fetch --locked --target x86_64-unknown-linux-gnu
+}
+build() {
+  cd korogrub
+  # No folder names of the computer that built it.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --frozen -p korogrub
+  # On its own: what runs as root contains no picture or font code.
+  cargo build --release --frozen -p korogrub-helper
+}
+check() {
+  cd korogrub
+  CARGO_TARGET_DIR="$srcdir/target" cargo test --release --frozen -p korogrub-core --lib
+}
+package() {
+  install -Dm755 target/release/korogrub "$pkgdir/usr/bin/korogrub"
+  install -Dm755 target/release/korogrub-helper "$pkgdir/usr/lib/korogrub/korogrub-helper"
+  cd korogrub
+  install -Dm644 packaging/arch/korogrub.desktop "$pkgdir/usr/share/applications/korogrub.desktop"
+  install -Dm644 packaging/arch/korogrub.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/korogrub.svg"
+  install -Dm644 packaging/arch/korogrub.policy "$pkgdir/usr/share/polkit-1/actions/io.github.jose00735.korogrub.policy"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/korogrub/README.md"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/korogrub" ui/fonts/*-OFL.txt
+}

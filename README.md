@@ -1,0 +1,47 @@
+# Korogrub
+
+Change GRUB's menu and see at once how it will look.
+
+![The window](docs/window.png)
+
+**Easy** has ready-made looks, your own colours and wallpaper, the entries (drag to order, click to rename, hide, add) and the countdown.
+The menu, the title and the countdown can be dragged in the preview.
+**Advanced** adds every measure of the design, fonts, resolution, submenus, your own entries, kernel parameters, the text of `grub.cfg` and the exact lines that will change.
+
+## Install on Arch
+
+    ./make-arch-package.sh --install
+
+Without `--install` it only leaves the package in `dist/`. Then start **Korogrub** from the menu.
+
+## The preview
+
+Korogrub draws GRUB's graphical and text menus by GRUB's own rules, so no emulator is needed while you edit.
+**Test in real GRUB** starts the real one in QEMU (`qemu-system-x86`, `edk2-ovmf`), without your disks or the network. Its entries do nothing.
+
+    cargo run -p korogrub-core --example preview -- <folder> --real <change.json>…
+
+compares both, point by point. GRUB cannot show some kinds of picture; Korogrub says so, and converts them when it installs a theme.
+
+## What it changes
+
+- A menu made by `grub-mkconfig`: `/etc/default/grub`. It runs `grub-mkconfig` and then arranges the entries as you chose (kept in `/etc/korogrub/entries.json`).
+  If something else runs `grub-mkconfig` later, Korogrub notices and offers to bring your arrangement back (also: `pkexec /usr/lib/korogrub/korogrub-helper refresh`).
+- A `grub.cfg` written by hand: only the entries you change, and one marked block at the end. It never runs `grub-mkconfig` there.
+- Looks go to `/boot/grub/themes/korogrub-*`. Your own themes are never touched.
+
+Nothing is written until **Apply**. Every file is checked with `grub-script-check` first, and the present ones are copied to `/var/lib/korogrub/backups`.
+**Backups** goes back to any of them; the oldest is your original. From a rescue system those copies can be put back by hand.
+
+With Secure Boot GRUB refuses theme fonts, so Korogrub writes the names as pictures.
+
+## Parts
+
+- `core`: reads GRUB's script, makes the changes and the themes, draws the preview
+- `helper`: the only part that runs as root (through polkit)
+- `app`: the window; [Servo](https://servo.org) shows `ui/`
+
+Tests: `cargo test`, `tools/test-helper.sh` (real `grub-mkconfig` on throwaway copies), `tools/nested.sh` (the window in an invisible desktop).
+With `KOROGRUB_ROOT=<folder>` the program works on a copy of `boot/` and `etc/` there, without a password.
+
+GPL-3.0-or-later. The interface font is Selawik (OFL).

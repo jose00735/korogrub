@@ -48,7 +48,7 @@ impl Image {
                     // The transparency is ignored.
                     let mut i = Image::read(data).ok();
                     i.iter_mut().for_each(|i| i.px.iter_mut().for_each(|p| p[3] = 255));
-                    return (i, Some("GRUB loses its transparency (indexed colours)"));
+                    return (i, Some("its transparency is lost (indexed colours)"));
                 }
                 Some(_) => None,
                 None => Some("it is damaged"),
@@ -253,5 +253,31 @@ impl Screen {
             let at = (self.view.y + y) as usize * self.image.w + (self.view.x + x) as usize;
             self.image.px[at] = over(self.image.px[at], c);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_what_grub_reads() {
+        let i = Image { w: 2, h: 1, px: vec![[255, 0, 0, 255], [0, 0, 255, 128]] };
+        let png = i.png(false);
+        let (same, why) = Image::as_grub("a.PNG", &png);
+        assert_eq!((same.unwrap().px, why), (i.px.clone(), None));
+        for (at, value) in [(24, 4), (24, 16), (25, 0), (28, 1)] {
+            let mut p = png.clone();
+            p[at] = value;
+            assert!(Image::as_grub("a.png", &p).1.is_some(), "byte {at} = {value}");
+        }
+        assert!(Image::as_grub("a.png", b"short").0.is_none());
+        let jpeg = i.jpeg();
+        assert!(Image::as_grub("a.jpg", &jpeg).1.is_none());
+        let at = jpeg.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        let mut progressive = jpeg;
+        progressive[at + 1] = 0xc2;
+        assert_eq!(Image::as_grub("a.jpg", &progressive).1, Some("it is a progressive JPEG"));
+        assert!(Image::as_grub("a.webp", b"RIFF").0.is_none());
     }
 }
