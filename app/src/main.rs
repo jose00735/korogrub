@@ -235,7 +235,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("korogrub {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let events = EventLoop::<Event>::with_user_event().build()?;
     // For tests: a file with lines "<second> <javascript>".
     if let Some(list) = std::env::var_os("KOROGRUB_SCRIPT").and_then(|f| std::fs::read_to_string(f).ok()) {

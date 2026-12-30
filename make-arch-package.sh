@@ -8,7 +8,9 @@ case "${1:-}" in ""|--install) ;; *) sed -n '2,3s/^# //p' "$0"; exit 1 ;; esac
 export PKGDEST="$PWD/dist" BUILDDIR="${BUILDDIR:-$PWD/dist/build}"
 export SRCDEST="$BUILDDIR/sources"
 mkdir -p "$PKGDEST" "$SRCDEST"
-(cd packaging/arch && makepkg -fsC)
+# The engine of the window, shared with other programs: only built if this computer does not have it
+packaging/koroservo.sh
+(cd packaging/arch && makepkg -fsC${KOROSERVO_LIB:+d})
 f="$(cd packaging/arch && makepkg --packagelist)"
 [ -f "$f" ] || { echo "The package was not built" >&2; exit 1; }
 echo "Package: $f"

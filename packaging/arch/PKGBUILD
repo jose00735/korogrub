@@ -1,13 +1,13 @@
 # Arch package for Korogrub. Build it with ../../make-arch-package.sh, from the last commit of this folder.
 pkgname=korogrub
 pkgver=0.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Change GRUB's menu and the start-up intros with a live preview"
 arch=(x86_64)
 license=(GPL-3.0-or-later OFL-1.1)
-depends=(grub polkit libarchive xdg-desktop-portal fontconfig freetype2 libpng bzip2 brotli
+depends=(koroservo grub polkit libarchive xdg-desktop-portal fontconfig freetype2 libpng bzip2 brotli
          libglvnd wayland libxkbcommon dbus zlib expat glibc libgcc libstdc++ hicolor-icon-theme)
-makedepends=(cargo clang lld git)
+makedepends=(cargo git)
 optdepends=('ffmpeg: show, change and add start-up intros'
             'libpulse: hear the start-up intros'
             'plymouth: the picture while Linux starts'
@@ -16,7 +16,6 @@ optdepends=('ffmpeg: show, change and add start-up intros'
             'edk2-ovmf: test the menu in the real GRUB'
             'os-prober: let grub-mkconfig find Windows and other systems')
 install=korogrub.install
-# Link-time optimisation breaks the C parts of Servo.
 options=(!lto !debug)
 source=("korogrub::git+file://$(realpath "$startdir/../..")")
 sha256sums=(SKIP)
